@@ -11,11 +11,23 @@ if [ "${1:-}" = "--linux" ]; then
   shift
   LINUX_PROFILE=1
   SESSION_NAME="linux-dashboard"
+  if [ "${1:-}" = "--session" ]; then
+    if [ "$#" -lt 2 ] || [[ ! "$2" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ ]]; then
+      echo 'Session name must start with a letter, digit, or underscore and contain only letters, digits, underscores, or hyphens.' >&2
+      exit 1
+    fi
+    SESSION_NAME="$2"
+    shift 2
+  fi
   if [[ -d "$HOME/.local/bin" && -r "$HOME/.local/bin" && -x "$HOME/.local/bin" ]]; then
     DEFAULT_BIN_DIR="$HOME/.local/bin"
   fi
 fi
-CONFIG_DIR="$HOME/.config/$SESSION_NAME"
+if [ "$LINUX_PROFILE" -eq 1 ]; then
+  CONFIG_DIR="$HOME/.config/linux-dashboard"
+else
+  CONFIG_DIR="$HOME/.config/$SESSION_NAME"
+fi
 LAST_PROJECT_FILE="$CONFIG_DIR/last_project"
 LAST_SCRIPT_FILE="$CONFIG_DIR/last_script"
 RECENT_PROJECTS_FILE="$CONFIG_DIR/recent_projects"
@@ -1665,8 +1677,11 @@ print_linux_help() {
 linux-dashboard
 
 Usage:
-  bash scripts/termux-dashboard --linux [--help | --current-project-window |
+  bash scripts/termux-dashboard --linux [--session NAME] [--help | --current-project-window |
     --projects-window | --new-window | --scripts-window]
+
+Session names must start with a letter, digit, or underscore and may also contain hyphens.
+Default session: linux-dashboard
 
 Windows:
   1 New              Press Enter to open another project picker.
@@ -1717,7 +1732,7 @@ linux_new_window_flow() {
     echo 'Press enter to open a new window.'
     IFS= read -r _ || return 0
     tmux new-window -t "$session_id:" -n 'Current Project' -c "$DEFAULT_PROJECTS_DIR" \
-      "$BASH" "$SCRIPT_PATH" --linux --current-project-window || return 1
+      "$BASH" "$SCRIPT_PATH" --linux --session "$SESSION_NAME" --current-project-window || return 1
     echo 'New window opened'
   done
 }
@@ -1733,7 +1748,7 @@ launch_linux_dashboard() {
     fi
     created="$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index}' \
       -s "$SESSION_NAME" -n New -c "$DEFAULT_PROJECTS_DIR" \
-      "$BASH" "$SCRIPT_PATH" --linux --new-window)"
+      "$BASH" "$SCRIPT_PATH" --linux --session "$SESSION_NAME" --new-window)"
     read -r session_id first_window first_index <<< "$created"
     tmux set-option -t "$session_id" base-index 1
     tmux set-option -t "$session_id" renumber-windows off
@@ -1741,11 +1756,11 @@ launch_linux_dashboard() {
       tmux move-window -s "$first_window" -t "$session_id:1"
     fi
     tmux new-window -d -t "$session_id:2" -n Scripts -c "$scripts_start_dir" \
-      "$BASH" "$SCRIPT_PATH" --linux --scripts-window
+      "$BASH" "$SCRIPT_PATH" --linux --session "$SESSION_NAME" --scripts-window
     tmux new-window -d -t "$session_id:3" -n Projects -c "$DEFAULT_PROJECTS_DIR" \
-      "$BASH" "$SCRIPT_PATH" --linux --projects-window
+      "$BASH" "$SCRIPT_PATH" --linux --session "$SESSION_NAME" --projects-window
     tmux new-window -d -t "$session_id:4" -n 'Current Project' -c "$DEFAULT_PROJECTS_DIR" \
-      "$BASH" "$SCRIPT_PATH" --linux --current-project-window
+      "$BASH" "$SCRIPT_PATH" --linux --session "$SESSION_NAME" --current-project-window
     tmux select-window -t "$session_id:1"
   fi
 
