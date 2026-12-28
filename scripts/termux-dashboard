@@ -580,11 +580,13 @@ run_stale_branch_cleanup() {
   local compare_ref="$2"
   local current_branch="$3"
   local live_default="${4:-}"
+  local default_ref="refs/heads/$default_branch"
   local branch_name
-  local entry
+  local entry branch_ref snapshot
   local current_branch_is_eligible=0
   local -a stale_candidates=()
   local -a eligible_branches=()
+  local -A approved_snapshots=()
 
   mapfile -t stale_candidates < <(
     git for-each-ref refs/heads --format='%(refname)%09%(upstream:track)' \
@@ -601,11 +603,17 @@ run_stale_branch_cleanup() {
       continue
     fi
 
-    if git merge-base --is-ancestor "refs/heads/$branch_name" "$compare_ref" >/dev/null 2>&1; then
-      eligible_branches+=("$branch_name")
-      if [ "$branch_name" = "$current_branch" ]; then
-        current_branch_is_eligible=1
-      fi
+    branch_ref="refs/heads/$branch_name"
+    if [ "$LINUX_PROFILE" -eq 1 ]; then
+      snapshot="$(linux_stale_branch_snapshot "$branch_ref" "$default_ref" "$compare_ref")" || continue
+      approved_snapshots["$branch_name"]="$snapshot"
+    elif ! git merge-base --is-ancestor "$branch_ref" "$compare_ref" >/dev/null 2>&1; then
+      continue
+    fi
+
+    eligible_branches+=("$branch_name")
+    if [ "$branch_name" = "$current_branch" ]; then
+      current_branch_is_eligible=1
     fi
   done
 
@@ -625,8 +633,11 @@ run_stale_branch_cleanup() {
   fi
 
   if [ "$current_branch_is_eligible" -eq 1 ]; then
-    if [ "$LINUX_PROFILE" -eq 1 ] && ! linux_git_mutation_ready "$live_default" "$current_branch"; then
-      return 1
+    if [ "$LINUX_PROFILE" -eq 1 ]; then
+      if ! linux_git_mutation_ready "$live_default" "$current_branch" ||
+        ! linux_approved_branch_ready "$current_branch" "$default_ref" "$compare_ref" "${approved_snapshots[$current_branch]}"; then
+        return 1
+      fi
     fi
     if ! checkout_default_branch "$default_branch"; then
       echo "[git] cleanup skipped: could not switch to default branch '$default_branch'"
@@ -643,7 +654,8 @@ run_stale_branch_cleanup() {
       continue
     fi
     if [ "$LINUX_PROFILE" -eq 1 ]; then
-      if ! linux_git_mutation_ready "$live_default" "$current_branch"; then
+      if ! linux_git_mutation_ready "$live_default" "$current_branch" ||
+        ! linux_approved_branch_ready "$branch_name" "$default_ref" "$compare_ref" "${approved_snapshots[$branch_name]}"; then
         return 1
       fi
       git branch -d -- "$branch_name" || echo "[git] could not delete '$branch_name'"
@@ -808,6 +820,28 @@ linux_git_mutation_ready() {
     echo '[git] change skipped: working tree or branch changed'
     return 1
   fi
+}
+
+linux_stale_branch_snapshot() {
+  local branch_ref="$1" default_ref="$2" default_oid="$3"
+  local snapshot actual_ref oid upstream tracking
+  [ "$branch_ref" != "$default_ref" ] || return 1
+  snapshot="$(LC_ALL=C git for-each-ref --format='%(refname) %(objectname) %(upstream) %(upstream:track)' "$branch_ref")" || return 1
+  [[ "$snapshot" != *$'\n'* ]] || return 1
+  IFS=' ' read -r actual_ref oid upstream tracking <<< "$snapshot"
+  [[ "$actual_ref" == "$branch_ref" && "$upstream" == refs/* && "$tracking" == '[gone]' ]] || return 1
+  git merge-base --is-ancestor "$oid" "$default_oid" >/dev/null 2>&1 || return 1
+  printf '%s\n' "$snapshot"
+}
+
+linux_approved_branch_ready() {
+  local branch_name="$1" default_ref="$2" default_oid="$3" approved_snapshot="$4" current_snapshot
+  if current_snapshot="$(linux_stale_branch_snapshot "refs/heads/$branch_name" "$default_ref" "$default_oid")" &&
+    [ "$current_snapshot" = "$approved_snapshot" ]; then
+    return 0
+  fi
+  printf "[git] cleanup stopped: branch '%s' changed or is no longer eligible\n" "$branch_name"
+  return 1
 }
 
 linux_git_flow() {

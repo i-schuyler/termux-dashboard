@@ -28,7 +28,7 @@ The project picker uses the familiar pinned, recent, and full-list prompts. Choo
 
 For a clean repository, the dashboard fetches and prunes only `origin` branch-tracking refs. Local tags, local branches, other remotes, and submodules are outside that refresh. The dashboard queries `origin` for its current default branch and checks that the advertised commit matches the fetched tracking ref.
 
-Cleanup defaults to **No**. If the current branch is eligible for removal, cleanup first switches to the verified default branch. A separate fast-forward prompt appears only when the checked-out default branch is behind `origin` and also defaults to **No**. Before each approved switch, deletion, or fast-forward, the dashboard rechecks the worktree, current branch, and live default. If verification fails, further changes are skipped.
+Cleanup defaults to **No**. If the current branch is eligible for removal, cleanup first switches to the verified default branch. Before switching for cleanup or deleting a branch, the dashboard confirms that the listed branch still points to the same commit, still has the same missing upstream, and remains merged into the verified default. A separate fast-forward prompt appears only when the checked-out default branch is behind `origin` and also defaults to **No**. Before each approved switch, deletion, or fast-forward, the dashboard rechecks the worktree, current branch, and live default. If verification fails, further changes are skipped.
 
 ## Optional package check
 

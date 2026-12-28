@@ -114,6 +114,21 @@ printf 'dirty\n' >> "$HOME/projects/repo/file"
 printf '1\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROOT/git-dirty" 2>&1
 git -C "$HOME/projects/repo" show-ref --verify --quiet refs/heads/stale || fail 'dirty cleanup deleted branch'
 git -C "$HOME/projects/repo" checkout -- file
+# Change the selected current branch's upstream while approval is pending.
+git -C "$HOME/projects/repo" checkout stale >/dev/null 2>&1
+printf -v dashboard_command 'bash %q --linux --current-project-window' "$DASHBOARD"
+tmux new-window -t linux-dashboard: -n approval-test "$dashboard_command"
+wait_for 'Project selection' pane_text 'linux-dashboard:approval-test'
+tmux send-keys -t linux-dashboard:approval-test 1 C-m
+wait_for 'Delete listed stale branches?' pane_text 'linux-dashboard:approval-test'
+git -C "$HOME/projects/repo" branch --set-upstream-to=origin/main stale >/dev/null
+tmux send-keys -t linux-dashboard:approval-test y C-m
+wait_for 'cleanup stopped' pane_text 'linux-dashboard:approval-test'
+git -C "$HOME/projects/repo" show-ref --verify --quiet refs/heads/stale || fail 'cleanup deleted branch with restored upstream'
+[[ "$(git -C "$HOME/projects/repo" branch --show-current)" == stale ]] || fail 'cleanup switched away from branch with restored upstream'
+tmux kill-window -t linux-dashboard:approval-test
+git -C "$HOME/projects/repo" config branch.stale.merge refs/heads/stale
+git -C "$HOME/projects/repo" checkout main >/dev/null 2>&1
 printf '1\ny\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROOT/git-clean" 2>&1
 if git -C "$HOME/projects/repo" show-ref --verify --quiet refs/heads/stale; then fail 'approved cleanup did not delete branch'; fi
 printf 'remote\n' >> "$TEMP_ROOT/seed/file"
