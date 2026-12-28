@@ -104,9 +104,12 @@ git -C "$HOME/projects/repo" checkout -b stale >/dev/null 2>&1
 git -C "$HOME/projects/repo" push -u origin stale >/dev/null 2>&1
 git -C "$HOME/projects/repo" checkout main >/dev/null 2>&1
 git -C "$HOME/projects/repo" push origin --delete stale >/dev/null 2>&1
+git -C "$HOME/projects/repo" tag local-only
+git -C "$HOME/projects/repo" config fetch.pruneTags true
 printf 'repo\n' > "$HOME/.config/linux-dashboard/pinned-projects.txt"
 printf '1\n\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROOT/git-default" 2>&1
 git -C "$HOME/projects/repo" show-ref --verify --quiet refs/heads/stale || fail 'default cleanup deleted branch'
+git -C "$HOME/projects/repo" show-ref --verify --quiet refs/tags/local-only || fail 'fetch pruned local-only tag'
 printf 'dirty\n' >> "$HOME/projects/repo/file"
 printf '1\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROOT/git-dirty" 2>&1
 git -C "$HOME/projects/repo" show-ref --verify --quiet refs/heads/stale || fail 'dirty cleanup deleted branch'
@@ -122,4 +125,29 @@ printf '1\n\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROO
 [[ "$(git -C "$HOME/projects/repo" rev-parse HEAD)" == "$before" ]] || fail 'default fast-forward changed HEAD'
 printf '1\ny\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROOT/git-ff" 2>&1
 [[ "$(git -C "$HOME/projects/repo" rev-parse HEAD)" == "$(git -C "$TEMP_ROOT/seed" rev-parse HEAD)" ]] || fail 'approved fast-forward failed'
+# Remote HEAD changes while the cached origin/HEAD still points at main.
+printf 'another main commit\n' >> "$TEMP_ROOT/seed/file"
+git -C "$TEMP_ROOT/seed" add file
+git -C "$TEMP_ROOT/seed" commit -m 'advance main' >/dev/null
+git -C "$TEMP_ROOT/seed" push >/dev/null 2>&1
+git -C "$TEMP_ROOT/seed" checkout -b trunk >/dev/null 2>&1
+git -C "$TEMP_ROOT/seed" push origin trunk >/dev/null 2>&1
+git --git-dir="$TEMP_ROOT/remote.git" symbolic-ref HEAD refs/heads/trunk
+[[ "$(git -C "$HOME/projects/repo" symbolic-ref refs/remotes/origin/HEAD)" == refs/remotes/origin/main ]] || fail 'fixture must retain cached origin/HEAD main'
+before="$(git -C "$HOME/projects/repo" rev-parse HEAD)"
+printf '1\ny\n' | bash "$DASHBOARD" --linux --current-project-window > "$TEMP_ROOT/git-changed-default" 2>&1
+[[ "$(git -C "$HOME/projects/repo" rev-parse HEAD)" == "$before" ]] || fail 'fast-forwarded old default branch after remote HEAD changed'
+[[ "$(cat "$TEMP_ROOT/git-changed-default")" == *"default 'trunk'"* ]] || fail 'current remote default trunk was not reported'
+
+# A fresh home with no scripts directories still opens the complete workspace.
+tmux kill-server >/dev/null 2>&1
+export HOME="$TEMP_ROOT/fresh-home" TMUX_TMPDIR="$TEMP_ROOT/fresh-tmux"
+mkdir -p "$HOME/projects" "$TMUX_TMPDIR"
+bash "$DASHBOARD" --linux
+wait_for '1:New' selected
+windows="$(tmux list-windows -t linux-dashboard -F '#{window_index}:#{window_name}')"
+[[ "$windows" == $'1:New\n2:Scripts\n3:Projects\n4:Current Project' ]] || fail "missing-scripts windows: $windows"
+wait_for "$HOME/projects" pane_cwd 'linux-dashboard:2'
+wait_for 'Create ~/.local/bin' pane_text 'linux-dashboard:2'
+[[ ! -e "$HOME/.local/bin" && ! -e "$HOME/bin" ]] || fail 'scripts directories created implicitly'
 printf 'PASS: Linux dashboard smoke\n'

@@ -18,7 +18,7 @@ A fresh session creates these windows in order and opens on window 1, **New**.
 | Window | Name | Behavior |
 | --- | --- | --- |
 | 1 | New | Press Enter to open another project picker. |
-| 2 | Scripts | Lets you select an executable script. Press Enter to run the remembered script when one is available. |
+| 2 | Scripts | Lets you select an executable script. Press Enter to run the remembered script when one is available. If both scripts directories are unavailable, opens a shell in `~/projects` with instructions to create `~/.local/bin` and rerun the Scripts command. |
 | 3 | Projects | Opens a shell in `~/projects`. |
 | 4 | Current Project | Opens the main project picker. |
 
@@ -26,7 +26,9 @@ A fresh session creates these windows in order and opens on window 1, **New**.
 
 The project picker uses the familiar pinned, recent, and full-list prompts. Choose **New** to open another picker. Use **Current Project** to start the main project flow.
 
-For a clean repository, the dashboard runs `git fetch --prune origin` before checking eligible stale branches. Cleanup is optional and defaults to **No**. Switching branches and removing an eligible branch require an explicit **Yes**. If the current branch is eligible, the dashboard switches to the detected default branch before removing it. A separate prompt appears only when that default branch is behind its remote. It also defaults to **No** and fast-forwards only after an explicit **Yes**. The dashboard does not create merge commits or rebase local work.
+For a clean repository, the dashboard fetches and prunes only `origin` branch-tracking refs. Local tags, local branches, other remotes, and submodules are outside that refresh. The dashboard queries `origin` for its current default branch and checks that the advertised commit matches the fetched tracking ref.
+
+Cleanup defaults to **No**. If the current branch is eligible for removal, cleanup first switches to the verified default branch. A separate fast-forward prompt appears only when the checked-out default branch is behind `origin` and also defaults to **No**. Before each approved switch, deletion, or fast-forward, the dashboard rechecks the worktree, current branch, and live default. If verification fails, further changes are skipped.
 
 ## Optional package check
 
