@@ -61,6 +61,30 @@ tmux send-keys -t linux-dashboard:1 C-m
 wait_for 'Choose a project' pane_text 'linux-dashboard:5'
 wait_for '5:Current Project' selected
 
+# A named session shares Linux config while keeping its windows and focus separate.
+mkdir -p "$HOME/.config/linux-dashboard"
+printf 'demo\n' > "$HOME/.config/linux-dashboard/pinned-projects.txt"
+bash "$DASHBOARD" --linux --session RN
+wait_for 'Choose a project' pane_text 'RN:4'
+[[ "$(pane_text 'RN:4')" == *demo* ]] || fail 'named session did not read shared pins'
+[[ ! -e "$HOME/.config/RN" ]] || fail 'named session created a separate config'
+tmux select-window -t RN:2
+bash "$DASHBOARD" --linux --session RN
+[[ "$(tmux display-message -pt RN '#{window_index}:#{window_name}')" == '2:Scripts' ]] || fail 'named reentry changed focus'
+[[ "$(selected)" == '5:Current Project' ]] || fail 'named reentry changed default focus'
+tmux send-keys -t RN:1 C-m
+wait_for 'Choose a project' pane_text 'RN:5'
+[[ "$(tmux list-windows -t linux-dashboard -F '#{window_index}:#{window_name}')" == *'5:Current Project'* ]] || fail 'default session changed'
+[[ "$(tmux list-windows -t RN -F '#{window_index}:#{window_name}')" == *'5:Current Project'* ]] || fail 'New did not target named session'
+for invalid in '' 'bad.name' 'bad:name' 'bad name' '--help'; do
+  if bash "$DASHBOARD" --linux --session "$invalid" >/dev/null 2>&1; then
+    fail "accepted invalid session name: $invalid"
+  fi
+done
+if bash "$DASHBOARD" --linux --session >/dev/null 2>&1; then
+  fail 'accepted missing session name'
+fi
+
 # Project flow: default-no npm check does not invoke npm; explicit yes does only outdated.
 printf '{}\n' > "$HOME/projects/demo/package.json"
 printf '{}\n' > "$HOME/projects/demo/package-lock.json"

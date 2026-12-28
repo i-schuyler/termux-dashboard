@@ -4,12 +4,13 @@ The opt-in Linux profile is a prototype for Linux with Bash, Git, and tmux.
 
 ```sh
 bash scripts/termux-dashboard --linux
+bash scripts/termux-dashboard --linux --session work
 bash scripts/termux-dashboard --linux --help
 ```
 
-It uses the separate `linux-dashboard` tmux session. From outside tmux, launch attaches to that session or creates it. From inside tmux, it switches to that session or creates it first. With default tmux keys, press Ctrl-b then s to choose a session or Ctrl-b then d to detach. Reattach preserves the existing workspace.
+It uses the `linux-dashboard` tmux session by default. Use `--session NAME` before an optional window action to select another session. Names must start with a letter, digit, or underscore and may also contain hyphens. From outside tmux, launch attaches to that session or creates it. From inside tmux, it switches to that session or creates it first. With default tmux keys, press Ctrl-b then s to choose a session or Ctrl-b then d to detach. Reattach preserves the existing workspace.
 
-The profile requires `~/projects`. Scripts come from `~/.local/bin`, with `~/bin` as the fallback. Pins and history are stored under `~/.config/linux-dashboard`.
+The profile requires `~/projects`. Scripts come from `~/.local/bin`, with `~/bin` as the fallback. Pins and history for all Linux sessions are stored under `~/.config/linux-dashboard`.
 
 ## Windows
 
