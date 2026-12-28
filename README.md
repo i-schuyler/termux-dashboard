@@ -8,6 +8,8 @@ Core promise: Open the right repo, in the right tmux workspace, with git-aware m
 
 Status: usable alpha. Stable enough for real workflows.
 
+An opt-in Linux profile preview is available with [`--linux`](docs/linux-dashboard.md).
+
 ![Termux Dashboard hero screenshot (current project view)](docs/assets/termux-dashboard-hero-current-project.png)
 
 ## Why it exists
@@ -101,6 +103,7 @@ Demo clip: [Widget to repo flow (MP4)](docs/assets/termux-dashboard-demo-widget-
 ```sh
 bash tests/lint-shell.sh
 bash tests/termux-dashboard-smoke.sh
+bash tests/linux-dashboard-smoke.sh
 ```
 
 ## Downstream integration note
