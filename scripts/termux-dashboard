@@ -4,7 +4,18 @@ set -euo pipefail
 
 SCRIPT_NAME="termux-dashboard"
 SESSION_NAME="termux-dashboard"
-CONFIG_DIR="$HOME/.config/termux-dashboard"
+DEFAULT_PROJECTS_DIR="$HOME/projects"
+DEFAULT_BIN_DIR="$HOME/bin"
+LINUX_PROFILE=0
+if [ "${1:-}" = "--linux" ]; then
+  shift
+  LINUX_PROFILE=1
+  SESSION_NAME="linux-dashboard"
+  if [ -d "$HOME/.local/bin" ]; then
+    DEFAULT_BIN_DIR="$HOME/.local/bin"
+  fi
+fi
+CONFIG_DIR="$HOME/.config/$SESSION_NAME"
 LAST_PROJECT_FILE="$CONFIG_DIR/last_project"
 LAST_SCRIPT_FILE="$CONFIG_DIR/last_script"
 RECENT_PROJECTS_FILE="$CONFIG_DIR/recent_projects"
@@ -15,8 +26,6 @@ ALIVENESS_ENABLED_FILE="$CONFIG_DIR/aliveness_enabled"
 ALIVENESS_NOTE_DIR_FILE="$CONFIG_DIR/aliveness_note_dir"
 PINNED_DISPLAY_LIMIT=5
 RECENT_DISPLAY_LIMIT=5
-DEFAULT_PROJECTS_DIR="$HOME/projects"
-DEFAULT_BIN_DIR="$HOME/bin"
 DEFAULT_CODEX_ALERT_DIR="$HOME/.local/bin"
 DEFAULT_ALIVENESS_NOTE_DIR="/storage/emulated/0/Documents"
 ALIVENESS_NOTE_FILENAME="termux-dashboard-aliveness.md"
@@ -443,7 +452,8 @@ update_recent_items_file() {
 }
 
 repo_is_clean() {
-  [ -z "$(git status --porcelain)" ]
+  local status
+  status="$(git status --porcelain)" && [ -z "$status" ]
 }
 
 current_git_branch() {
@@ -504,7 +514,7 @@ default_branch_remote_relation() {
   fi
 
   local counts
-  counts="$(git rev-list --left-right --count "$default_branch...$remote_ref" 2>/dev/null || true)"
+  counts="$(git rev-list --left-right --count "refs/heads/$default_branch...$remote_ref" 2>/dev/null || true)"
   if [ -z "$counts" ]; then
     return 1
   fi
@@ -576,8 +586,8 @@ run_stale_branch_cleanup() {
   local -a eligible_branches=()
 
   mapfile -t stale_candidates < <(
-    git for-each-ref refs/heads --format='%(refname:short)|%(upstream:track)' \
-      | awk -F'|' '$2 ~ /\[gone\]/ {print $1}'
+    git for-each-ref refs/heads --format='%(refname)%09%(upstream:track)' \
+      | awk -F '\t' '$2 ~ /\[gone\]/ {sub(/^refs\/heads\//, "", $1); print $1}'
   )
 
   if [ "${#stale_candidates[@]}" -eq 0 ]; then
@@ -590,7 +600,7 @@ run_stale_branch_cleanup() {
       continue
     fi
 
-    if git merge-base --is-ancestor "$branch_name" "$compare_ref" >/dev/null 2>&1; then
+    if git merge-base --is-ancestor "refs/heads/$branch_name" "$compare_ref" >/dev/null 2>&1; then
       eligible_branches+=("$branch_name")
       if [ "$branch_name" = "$current_branch" ]; then
         current_branch_is_eligible=1
@@ -600,6 +610,21 @@ run_stale_branch_cleanup() {
 
   if [ "${#eligible_branches[@]}" -eq 0 ]; then
     return 0
+  fi
+
+  if [ "$LINUX_PROFILE" -eq 1 ]; then
+    printf '[git] Stale branches eligible for cleanup:\n'
+    printf '  %s\n' "${eligible_branches[@]}"
+    if [ "$current_branch_is_eligible" -eq 1 ]; then
+      printf "[git] Cleanup will first switch to '%s'.\n" "$default_branch"
+    fi
+    if ! read_yes_no_default_no '[git] Delete listed stale branches? [y/N]'; then
+      return 0
+    fi
+    if ! repo_is_clean || [ "$(current_git_branch)" != "$current_branch" ]; then
+      echo '[git] cleanup skipped: working tree or branch changed'
+      return 1
+    fi
   fi
 
   if [ "$current_branch_is_eligible" -eq 1 ]; then
@@ -614,7 +639,11 @@ run_stale_branch_cleanup() {
     if [ "$branch_name" = "$default_branch" ] || [ "$branch_name" = "$current_branch" ]; then
       continue
     fi
-    git branch -d "$branch_name" >/dev/null 2>&1 || true
+    if [ "$LINUX_PROFILE" -eq 1 ]; then
+      git branch -d -- "$branch_name" || echo "[git] could not delete '$branch_name'"
+    else
+      git branch -d "$branch_name" >/dev/null 2>&1 || true
+    fi
   done
 
   return 0
@@ -734,6 +763,98 @@ handle_selected_repo_git_flow() {
       echo "[git] pull skipped: default-branch relation unknown"
       ;;
   esac
+}
+
+linux_git_flow() {
+  if ! command -v git >/dev/null 2>&1; then
+    echo '[git] skipped: Git is unavailable in PATH'
+    return
+  fi
+  if [ "$(git rev-parse --is-inside-work-tree --show-prefix 2>/dev/null || true)" != true ]; then
+    echo '[git] skipped: selected directory is not a Git working tree root'
+    return
+  fi
+
+  local current_branch default_branch remote_ref relation=''
+  current_branch="$(current_git_branch)"
+  if ! repo_is_clean; then
+    print_repo_status_summary "${current_branch:-detached HEAD}" 'dirty or unavailable' '' ''
+    echo '[git] fetch, cleanup and fast-forward skipped: a clean working tree is required'
+    return
+  fi
+  if ! git fetch --prune origin; then
+    print_repo_status_summary "${current_branch:-detached HEAD}" clean '' ''
+    echo '[git] cleanup and fast-forward skipped: git fetch --prune origin failed'
+    return
+  fi
+
+  default_branch="$(detect_default_branch 2>/dev/null || true)"
+  remote_ref="$(default_branch_remote_ref "$default_branch" || true)"
+  if [ -n "$remote_ref" ]; then
+    remote_ref="refs/remotes/$remote_ref"
+    relation="$(default_branch_remote_relation "$default_branch" "$remote_ref" || true)"
+  fi
+  current_branch="$(current_git_branch)"
+  local clean_state=clean
+  repo_is_clean || clean_state='dirty or unavailable'
+  print_repo_status_summary "${current_branch:-detached HEAD}" "$clean_state" "$default_branch" "$relation"
+
+  if [ "$clean_state" != clean ] || [ -z "$current_branch" ] || [ -z "$remote_ref" ]; then
+    echo '[git] cleanup and fast-forward require a clean branch and an origin default branch'
+    return
+  fi
+  if ! run_stale_branch_cleanup "$default_branch" "$remote_ref" "$current_branch"; then
+    echo '[git] fast-forward skipped: cleanup could not proceed'
+    return
+  fi
+  if ! repo_is_clean || [ "$(current_git_branch)" != "$default_branch" ]; then
+    echo "[git] fast-forward requires a clean '$default_branch' branch"
+    return
+  fi
+  relation="$(default_branch_remote_relation "$default_branch" "$remote_ref" || true)"
+  if [ "$relation" != behind ]; then
+    echo "[git] fast-forward skipped: default branch relation is ${relation:-unavailable}"
+    return
+  fi
+  if ! read_yes_no_default_no '[git] Fast-forward default branch? [y/N]'; then
+    return
+  fi
+  if ! repo_is_clean || [ "$(current_git_branch)" != "$default_branch" ] ||
+    [ "$(default_branch_remote_relation "$default_branch" "$remote_ref" || true)" != behind ]; then
+    echo '[git] fast-forward skipped: repository state changed'
+    return
+  fi
+  git merge --ff-only "$remote_ref" || echo '[git] fast-forward failed'
+}
+
+linux_npm_flow() {
+  if [ ! -f package.json ] || [ ! -f package-lock.json ]; then
+    return
+  fi
+
+  local lock
+  for lock in pnpm-lock.yaml yarn.lock bun.lock bun.lockb deno.lock npm-shrinkwrap.json; do
+    if [ -e "$lock" ]; then
+      echo "[npm] check skipped: competing lockfile $lock"
+      return
+    fi
+  done
+  if ! command -v npm >/dev/null 2>&1; then
+    echo '[npm] check skipped: npm is unavailable in PATH'
+    return
+  fi
+
+  echo '[npm] This check contacts the configured npm registry.'
+  if read_yes_no_default_no '[npm] Run npm outdated --ignore-scripts? [y/N]'; then
+    echo '[npm] Wanted fits package.json. Latest is the registry version.'
+    local status=0
+    npm outdated --ignore-scripts || status=$?
+    case "$status" in
+      0) ;;
+      1) echo '[npm] Status 1 can indicate outdated packages or an error. See output above.' ;;
+      *) echo "[npm] outdated failed (status $status)" ;;
+    esac
+  fi
 }
 
 startup_dir_for() {
@@ -922,7 +1043,7 @@ select_project_name() {
 current_project_window_flow() {
   mkdir -p "$CONFIG_DIR"
 
-  if read_yes_no_default_no "Run 'pkg update && pkg upgrade -y' Y/n (default no)"; then
+  if [ "$LINUX_PROFILE" -eq 0 ] && read_yes_no_default_no "Run 'pkg update && pkg upgrade -y' Y/n (default no)"; then
     pkg update && pkg upgrade -y
   fi
 
@@ -948,7 +1069,12 @@ current_project_window_flow() {
   printf '%s\n' "$selected_project" > "$LAST_PROJECT_FILE"
   update_recent_items_file "$RECENT_PROJECTS_FILE" "$selected_project" "$RECENT_DISPLAY_LIMIT"
   cd "$selected_project_path" || return
-  handle_selected_repo_git_flow
+  if [ "$LINUX_PROFILE" -eq 1 ]; then
+    linux_git_flow
+    linux_npm_flow
+  else
+    handle_selected_repo_git_flow
+  fi
   cd "$selected_project_path" || return
   record_final_cwd "$selected_project_path"
 }
@@ -1450,6 +1576,139 @@ launch_dashboard() {
 
   exec tmux attach -t "$SESSION_NAME"
 }
+
+print_linux_help() {
+  cat <<'EOF'
+linux-dashboard
+
+Usage:
+  bash scripts/termux-dashboard --linux [--help | --current-project-window |
+    --projects-window | --new-window | --scripts-window]
+
+Windows:
+  1 New              Press Enter to open another project picker.
+  2 Scripts          Select an executable from ~/.local/bin or ~/bin.
+  3 Projects         Open a shell in ~/projects.
+  4 Current Project  Select a project and review Git and npm status.
+
+State directory: ~/.config/linux-dashboard/
+Editable pins:   ~/.config/linux-dashboard/pinned-projects.txt
+                 ~/.config/linux-dashboard/pinned-scripts.txt
+EOF
+}
+
+linux_require_directory() {
+  if [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ]; then
+    return 0
+  fi
+  printf 'Directory unavailable: %s. %s\n' "$1" "$2" >&2
+  return 1
+}
+
+linux_require_tmux() {
+  if command -v tmux >/dev/null 2>&1; then
+    return 0
+  fi
+  echo 'tmux is required. Install it with your Linux package manager, then retry.' >&2
+  return 1
+}
+
+linux_shell_handoff() {
+  if [ -t 0 ]; then
+    exec "$BASH" -i
+  fi
+}
+
+linux_new_window_flow() {
+  local session_id
+  if ! session_id="$(tmux display-message -p -t "=$SESSION_NAME:" '#{session_id}' 2>/dev/null)"; then
+    echo 'Start the Linux dashboard before opening another project window.' >&2
+    return 1
+  fi
+
+  while true; do
+    echo 'Press enter to open a new window.'
+    IFS= read -r _ || return 0
+    tmux new-window -t "$session_id:" -n 'Current Project' -c "$DEFAULT_PROJECTS_DIR" \
+      "$BASH" "$SCRIPT_PATH" --linux --current-project-window || return 1
+    echo 'New window opened'
+  done
+}
+
+launch_linux_dashboard() {
+  if ! tmux has-session -t "=$SESSION_NAME" 2>/dev/null; then
+    linux_require_directory "$DEFAULT_PROJECTS_DIR" 'Create ~/projects and retry.'
+    linux_require_directory "$DEFAULT_BIN_DIR" 'Create ~/.local/bin or ~/bin and retry.'
+    mkdir -p "$CONFIG_DIR"
+
+    local created session_id first_window first_index
+    created="$(tmux new-session -d -P -F '#{session_id} #{window_id} #{window_index}' \
+      -s "$SESSION_NAME" -n New -c "$DEFAULT_PROJECTS_DIR" \
+      "$BASH" "$SCRIPT_PATH" --linux --new-window)"
+    read -r session_id first_window first_index <<< "$created"
+    tmux set-option -t "$session_id" base-index 1
+    tmux set-option -t "$session_id" renumber-windows off
+    if [ "$first_index" != 1 ]; then
+      tmux move-window -s "$first_window" -t "$session_id:1"
+    fi
+    tmux new-window -d -t "$session_id:2" -n Scripts -c "$DEFAULT_BIN_DIR" \
+      "$BASH" "$SCRIPT_PATH" --linux --scripts-window
+    tmux new-window -d -t "$session_id:3" -n Projects -c "$DEFAULT_PROJECTS_DIR" \
+      "$BASH" "$SCRIPT_PATH" --linux --projects-window
+    tmux new-window -d -t "$session_id:4" -n 'Current Project' -c "$DEFAULT_PROJECTS_DIR" \
+      "$BASH" "$SCRIPT_PATH" --linux --current-project-window
+    tmux select-window -t "$session_id:1"
+  fi
+
+  if [ "${TERMUX_DASHBOARD_NO_ATTACH:-0}" = 1 ]; then
+    return
+  fi
+  if [ -n "${TMUX:-}" ]; then
+    exec tmux switch-client -t "=$SESSION_NAME"
+  fi
+  exec tmux attach -t "=$SESSION_NAME"
+}
+
+if [ "$LINUX_PROFILE" -eq 1 ]; then
+  if [ "$#" -gt 1 ]; then
+    echo 'Pass one Linux dashboard option. See --linux --help.' >&2
+    exit 1
+  fi
+  case "${1:-}" in
+    --help|-h|help)
+      print_linux_help
+      ;;
+    --current-project-window)
+      linux_require_directory "$DEFAULT_PROJECTS_DIR" 'Create ~/projects and retry.'
+      current_project_window_flow
+      linux_shell_handoff
+      ;;
+    --projects-window)
+      linux_require_directory "$DEFAULT_PROJECTS_DIR" 'Create ~/projects and retry.'
+      projects_window_flow
+      linux_shell_handoff
+      ;;
+    --scripts-window)
+      linux_require_directory "$DEFAULT_BIN_DIR" 'Create ~/.local/bin or ~/bin and retry.'
+      scripts_window_flow
+      linux_shell_handoff
+      ;;
+    --new-window)
+      linux_require_directory "$DEFAULT_PROJECTS_DIR" 'Create ~/projects and retry.'
+      linux_require_tmux
+      linux_new_window_flow
+      ;;
+    '')
+      linux_require_tmux
+      launch_linux_dashboard
+      ;;
+    *)
+      printf 'Unknown Linux dashboard option: %s\n' "$1" >&2
+      exit 1
+      ;;
+  esac
+  exit
+fi
 
 case "${1:-}" in
   --help|-h|help)

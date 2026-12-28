@@ -12,6 +12,8 @@ Status: canonical runtime behavior.
 
 ## tmux window contract
 
+This contract describes the default Termux profile. See [Linux Dashboard Preview](linux-dashboard.md) for the separate Linux profile.
+
 When `Aliveness Window` is enabled, the dashboard session uses exactly 6 windows in this exact order:
 
 1. `Aliveness Window`

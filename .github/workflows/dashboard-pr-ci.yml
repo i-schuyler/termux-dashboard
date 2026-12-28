@@ -23,3 +23,6 @@ jobs:
 
       - name: Dashboard smoke tests
         run: bash tests/termux-dashboard-smoke.sh
+
+      - name: Linux dashboard smoke tests
+        run: bash tests/linux-dashboard-smoke.sh
